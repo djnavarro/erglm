@@ -20,14 +20,24 @@ er_simulate.erglm_model <- function(model, newdata, nsim = 100, seed = NULL, ...
   .erglm_simulate_draws(object = model, newdata = newdata, nsim = nsim, seed = seed)
 }
 
-er_summary.erglm_model <- function(model, conf_level = 0.95, ...) {
-  coefs <- summary(model)$coefficients
+er_summary.erglm_model <- function(model, conf_level = 0.95, test = c("wald", "lrt"), ...) {
+  test <- match.arg(test)
+  smm <- summary(model)
+  coefs <- smm$coefficients
   if (nrow(coefs) < 2) return(NULL)
   # column is "Pr(>|z|)" for families with known dispersion (binomial,
   # poisson) but "Pr(>|t|)" for families with an estimated dispersion
   # parameter (gaussian, gamma, inverse.gaussian, quasi*) -- match by
   # pattern rather than exact name.
   p_col <- grep("^Pr\\(", colnames(coefs))[1]
+
+  if (test == "wald") {
+    p_value <- unname(coefs[2, p_col])
+    p_value_test <- "Wald"
+  } else {
+    p_value <- .erglm_lrt_p(model, dispersion = smm$dispersion)
+    p_value_test <- "LRT"
+  }
 
   # Wald intervals, matching erglm_predict()'s approach (a normal-quantile
   # z-score applied to the standard error) rather than profile likelihood --
@@ -70,10 +80,22 @@ er_summary.erglm_model <- function(model, conf_level = 0.95, ...) {
   )
 
   list(
-    p_value = unname(coefs[2, p_col]),
+    p_value = p_value,
+    p_value_test = p_value_test,
     coefficients = coefficients,
     glance = glance
   )
+}
+
+# Likelihood-ratio test of `model` against its intercept-only null model,
+# matching `stats::anova(null_model, model, test = "LRT")` without refitting
+# (refitting via `stats::update()` fails on `erglm_model` calls and can
+# change sample size when predictors contain NAs).
+.erglm_lrt_p <- function(model, dispersion = summary(model)$dispersion) {
+  df <- model$df.null - model$df.residual
+  if (df <= 0) return(NA_real_)
+  dev <- max(0, model$null.deviance - model$deviance)
+  unname(stats::pchisq(dev / dispersion, df = df, lower.tail = FALSE))
 }
 
 .onLoad <- function(libname, pkgname) {
